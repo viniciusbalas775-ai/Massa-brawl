@@ -5,8 +5,9 @@ Protótipo multiplayer de luta com bonecos de massinha e física engraçada. Fei
 ## O que vem nesta versão
 - Arena 3D colorida.
 - Bonecos de massinha.
-- Movimento, pulo e animação simples.
-- Soco, agarrar e arremessar (protótipo).
+- Movimento, pulo e animações de combate.
+- Hitboxes direcionais para socar e agarrar; arremessos só funcionam com um jogador agarrado.
+- Animações sincronizadas de soco, agarrão, arremesso, queda e nocaute; três socos ou um arremesso derrubam o jogador temporariamente.
 - Controles de teclado e botões para celular.
 - Multiplayer por WebSocket, com limite de 8 conexões.
 
@@ -44,5 +45,5 @@ Celular:
 
 ## Observações
 - O Three.js é carregado pelo CDN jsDelivr, então o navegador precisa de internet.
-- Esta é uma primeira versão jogável para testar a ideia. A física ragdoll e o agarrão ainda são simplificados; a próxima etapa é melhorar colisões, sincronização e animações.
+- As hitboxes são validadas no servidor e só acertam jogadores à frente, dentro do alcance. A física ragdoll é visual/animada, não uma simulação física completa.
 - Não coloque segredos ou senhas no código.

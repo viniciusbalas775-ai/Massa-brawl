@@ -35,10 +35,43 @@ const publicPlayers = () => [...players.values()].map(({id,name,color,x,y,z,rot,
 wss.on("connection", (ws) => {
   if (players.size >= MAX_PLAYERS) { safeSend(ws, {type:"full"}); ws.close(); return; }
   const id = Math.random().toString(36).slice(2, 10);
-  const p = { ws, id, name:"Massinha", color:randColor(), x:(Math.random()-.5)*5, y:1.2, z:(Math.random()-.5)*5, rot:0, score:0, lastAction:0 };
+  const p = { ws, id, name:"Massinha", color:randColor(), x:(Math.random()-.5)*5, y:1.2, z:(Math.random()-.5)*5, rot:0, score:0, lastAction:0, holding:null, grabbedBy:null, hits:0, knockoutUntil:0 };
   players.set(id, p);
   safeSend(ws, {type:"welcome", id, color:p.color, players:publicPlayers()});
   broadcast({type:"join", player:{id,name:p.name,color:p.color,x:p.x,y:p.y,z:p.z,rot:p.rot,score:p.score}}, ws);
+
+  const isKnockedOut = (player, now = Date.now()) => player.knockoutUntil > now;
+  const findTarget = (attacker, range, cone) => {
+    let target = null;
+    let closest = range;
+    const now = Date.now();
+    const forwardX = Math.sin(attacker.rot);
+    const forwardZ = Math.cos(attacker.rot);
+    for (const other of players.values()) {
+      if (other.id === attacker.id || other.grabbedBy || other.holding || isKnockedOut(other, now)) continue;
+      const dx = other.x - attacker.x;
+      const dz = other.z - attacker.z;
+      const distance = Math.hypot(dx, dz);
+      if (distance >= closest || Math.abs(other.y - attacker.y) >= 2.5) continue;
+      const facing = (dx * forwardX + dz * forwardZ) / Math.max(distance, 0.001);
+      if (facing < Math.cos(cone)) continue;
+      closest = distance;
+      target = other;
+    }
+    return target;
+  };
+  const broadcastMove = (player) => broadcast({type:"move", id:player.id, x:player.x, y:player.y, z:player.z, rot:player.rot});
+  const knockOut = (target, attacker, duration) => {
+    const until = Date.now() + duration;
+    target.knockoutUntil = until;
+    target.hits = 0;
+    broadcast({type:"knockout", id:target.id, from:attacker.id, duration});
+    setTimeout(() => {
+      if (players.get(target.id) !== target || target.knockoutUntil !== until) return;
+      target.knockoutUntil = 0;
+      broadcast({type:"recover", id:target.id});
+    }, duration);
+  };
 
   ws.on("message", raw => {
     let m; try { m = JSON.parse(raw); } catch { return; }
@@ -49,36 +82,96 @@ wss.on("connection", (ws) => {
       broadcast({type:"rename", id, name:me.name});
     }
     if (m.type === "move") {
-      for (const k of ["x","y","z","rot"]) if (Number.isFinite(m[k])) me[k] = Math.max(-100, Math.min(100, m[k]));
-      broadcast({type:"move", id, x:me.x,y:me.y,z:me.z,rot:me.rot}, ws);
+      if (me.grabbedBy) {
+        const holder = players.get(me.grabbedBy);
+        if (holder && holder.holding === me.id) {
+          me.x = holder.x + Math.sin(holder.rot) * 1.05;
+          me.y = holder.y;
+          me.z = holder.z + Math.cos(holder.rot) * 1.05;
+          me.rot = holder.rot;
+        } else {
+          me.grabbedBy = null;
+        }
+      } else {
+        for (const k of ["x","y","z","rot"]) if (Number.isFinite(m[k])) me[k] = Math.max(-100, Math.min(100, m[k]));
+      }
+      broadcastMove(me);
+      if (me.holding) {
+        const held = players.get(me.holding);
+        if (held && held.grabbedBy === me.id) {
+          held.x = me.x + Math.sin(me.rot) * 1.05;
+          held.y = me.y;
+          held.z = me.z + Math.cos(me.rot) * 1.05;
+          held.rot = me.rot;
+          broadcastMove(held);
+        } else {
+          me.holding = null;
+        }
+      }
     }
     if (m.type === "action") {
       const now = Date.now();
       if (now - me.lastAction < 300) return;
       me.lastAction = now;
-      let target = null, best = 3.0;
-      for (const other of players.values()) {
-        if (other.id === id) continue;
-        const d = Math.hypot(other.x-me.x, other.z-me.z);
-        if (d < best && Math.abs(other.y-me.y) < 2.5) { best=d; target=other; }
-      }
-      if (m.action === "punch" && target) {
-        target.score = target.score;
-        safeSend(target.ws, {type:"hit", from:id, power:7});
-        safeSend(ws, {type:"bonk"});
-        broadcast({type:"score", players:publicPlayers()});
-      } else if (m.action === "grab" && target) {
+      if (isKnockedOut(me, now) || me.grabbedBy) return;
+      if (m.action === "punch") {
+        if (me.holding) return;
+        const target = findTarget(me, 2.2, Math.PI / 3);
+        broadcast({type:"action", id, action:"punch", target:target && target.id});
+        if (target) {
+          const dx = target.x - me.x;
+          const dz = target.z - me.z;
+          const distance = Math.max(Math.hypot(dx, dz), 0.001);
+          target.hits++;
+          safeSend(target.ws, {type:"hit", from:id, vx:dx / distance * 6, vz:dz / distance * 6, vy:4.5});
+          safeSend(ws, {type:"bonk"});
+          if (target.hits >= 3) knockOut(target, me, 2800);
+        }
+      } else if (m.action === "grab") {
+        if (me.holding) return;
+        const target = findTarget(me, 1.65, Math.PI / 2.5);
+        broadcast({type:"action", id, action:"grab", target:target && target.id});
+        if (!target) return;
+        me.holding = target.id;
+        target.grabbedBy = me.id;
+        target.x = me.x + Math.sin(me.rot) * 1.05;
+        target.y = me.y;
+        target.z = me.z + Math.cos(me.rot) * 1.05;
+        target.rot = me.rot;
         safeSend(target.ws, {type:"grabbed", by:id});
         safeSend(ws, {type:"grabbedTarget", target:target.id});
+        broadcastMove(target);
       } else if (m.action === "throw") {
-        broadcast({type:"throw", from:id, target:m.target || null});
+        const target = players.get(me.holding);
+        if (!target || target.grabbedBy !== me.id) {
+          me.holding = null;
+          return;
+        }
+        me.holding = null;
+        target.grabbedBy = null;
+        const vx = Math.sin(me.rot) * 8;
+        const vz = Math.cos(me.rot) * 8;
+        broadcast({type:"throw", from:id, target:target.id, vx, vz, vy:7});
+        knockOut(target, me, 1800);
       } else {
-        safeSend(ws, {type:"action", action:m.action});
+        return;
       }
     }
   });
 
   ws.on("close", () => {
+    if (p.holding) {
+      const target = players.get(p.holding);
+      if (target) {
+        target.grabbedBy = null;
+        broadcast({type:"released", id:target.id});
+      }
+    }
+    if (p.grabbedBy) {
+      const holder = players.get(p.grabbedBy);
+      if (holder) holder.holding = null;
+      broadcast({type:"released", id:p.id});
+    }
     players.delete(id);
     broadcast({type:"leave", id});
   });
