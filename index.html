@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>MASSA BRAWL</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
+</head>
+<body>
+<div id="hud">
+  <div class="brand">🥊 MASSA <b>BRAWL</b></div>
+  <div id="status">Conectando...</div>
+  <div id="count">0 / 8 jogadores</div>
+  <button id="nameBtn" title="Trocar nome">✏️</button>
+</div>
+<div id="tip">WASD mover · Espaço pular · Clique / F socar · E agarrar · Q arremessar</div>
+<div id="message">Entrando na arena...</div>
+<div id="mobile">
+  <div id="stick"><div id="knob"></div></div>
+  <div class="actions">
+    <button data-action="jump">PULAR</button>
+    <button data-action="punch">SOCO</button>
+    <button data-action="grab">AGARRAR</button>
+    <button data-action="throw">JOGAR</button>
+  </div>
+</div>
+<script type="module" src="game.js"></script>
+</body>
+</html>
